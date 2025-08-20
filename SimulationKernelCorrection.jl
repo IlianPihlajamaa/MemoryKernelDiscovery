@@ -6,9 +6,23 @@ using DelimitedFiles, CairoMakie, LaTeXStrings, Random, ColorSchemes
 using Flux, ForwardDiff, Optimization, OptimizationPolyalgorithms, OptimizationOptimJL, LineSearches
 using SymbolicRegression, SymbolicUtils, MLJ
 using ModeCouplingTheory
-using BSON
 using Dierckx
 
+function SolveGLE(kernel, Ω, Sk; verbose=false)
+    α = 0.0
+    β = 1.0
+    γ = Ω
+    δ = 0.0
+    F0 = Sk
+    ∂F0 = 0.0 * Sk
+    equation = MemoryEquation(α, β, γ, δ, F0, ∂F0, kernel)
+    solver = TimeDoublingSolver(N=4, Δt=1e-6, t_max=1e2, tolerance=1e-6, max_iterations=10^7, verbose=verbose)
+    sol = ModeCouplingTheory.solve(equation, solver)
+    F_output_array = sol.F
+    K_output_array = sol.K
+    t_output_array = sol.t
+    return F_output_array, K_output_array, t_output_array
+end
 
 mytheme = Theme(Axis=(
         xtickalign=1,
@@ -31,26 +45,7 @@ Ts = [1.0, 1.5, 2.0, 3.0]
 k = 7.0
 D0s = copy(Ts)
 N = 2000
-# homedir = "D:/Program Files/OneDrive - TU Eindhoven/"
-homedir = "D:/OneDrive - TU Eindhoven/"
-kerneldir = "$(homedir)PhD Project/Simulations/WCA/Data Analysis/"
-datapath = joinpath(homedir, "PhD project", "Simulations", "WCA", "Data Analysis", "Averaged Data")
-
-function SolveGLE(kernel, Ω, Sk; verbose=false)
-    α = 0.0
-    β = 1.0
-    γ = Ω
-    δ = 0.0
-    F0 = Sk
-    ∂F0 = 0.0 * Sk
-    equation = MemoryEquation(α, β, γ, δ, F0, ∂F0, kernel)
-    solver = TimeDoublingSolver(N=4, Δt=1e-6, t_max=1e2, tolerance=1e-6, max_iterations=10^7, verbose=verbose)
-    sol = ModeCouplingTheory.solve(equation, solver)
-    F_output_array = sol.F
-    K_output_array = sol.K
-    t_output_array = sol.t
-    return F_output_array, K_output_array, t_output_array
-end
+datapath = joinpath("Data")
 
 fig2 = Figure(size=(800, 600))
 ax2 = Axis(fig2[1, 1],
@@ -72,11 +67,11 @@ FSCMTS = Dict{Float64,Vector{Float64}}()
 colors = reverse([:blue, :red, :green, :orange])
 for (iT, T) in enumerate(Ts)
     D0 = D0s[iT]
-    tKmct = readdlm(kerneldir * "Averaged Data/Kmct/Kmct_T_$T.txt", ',')[:, 1][2:end]
-    Kmct = readdlm(kerneldir * "Averaged Data/Kmct/Kmct_T_$T.txt", ',')[:, 2][2:end]
+    tKmct = readdlm(datapath * "Kmct/Kmct_T_$T.txt", ',')[:, 1][2:end]
+    Kmct = readdlm(datapath * "Kmct/Kmct_T_$T.txt", ',')[:, 2][2:end]
 
-    k_Sk = readdlm(datapath * "/S/Sk_T_$T.txt", ',')[:, 1]
-    Sk = readdlm(datapath * "/S/Sk_T_$T.txt", ',')[:, 2]
+    k_Sk = readdlm(datapath * "S/Sk_T_$T.txt", ',')[:, 1]
+    Sk = readdlm(datapath * "S/Sk_T_$T.txt", ',')[:, 2]
     kmax_mct = 40.0
     Nkmct = 100
     dk_mct = kmax_mct / Nkmct
@@ -96,9 +91,9 @@ for (iT, T) in enumerate(Ts)
     lines!(ax2, tmctsol[2:end], Fmctsol[2:end], color=colors[iT], linewidth=2, label="MCT, T= $T")
 
     # actual F data 
-    k_array = readdlm(kerneldir * "Averaged Data/Ffull/k_array.txt")[:]
-    t_array = readdlm(kerneldir * "Averaged Data/Ffull/t_array.txt")[:]
-    Ffull = readdlm(kerneldir * "Averaged Data/Ffull/F_T_$T.txt", ',')
+    k_array = readdlm(datapath * "Ffull/k_array.txt")[:]
+    t_array = readdlm(datapath * "Ffull/t_array.txt")[:]
+    Ffull = readdlm(datapath * "Ffull/F_T_$T.txt", ',')
 
     # interpolate to k=7.0
 
@@ -115,8 +110,6 @@ for (iT, T) in enumerate(Ts)
 
     # find index closest to k 
     idx = findfirst(x -> x >= k, k_mct)
-
-
 
     F_datas[T] = F_k_7
     K_MCT_splines[T] = Kmct_spline
@@ -143,6 +136,7 @@ NN = f64(Chain(
 
 paramsNN, restruct = Flux.destructure(NN)
 paramsNN .*= 0.01
+
 # memory kernel with neural network 
 struct CorrectionNNKernel{NN,F} <: ModeCouplingTheory.MemoryKernel
     params::NN

@@ -4,7 +4,7 @@ Pkg.instantiate()
 
 using DelimitedFiles, CairoMakie, LaTeXStrings, Random, ColorSchemes
 using Flux, ForwardDiff, Optimization, OptimizationPolyalgorithms, OptimizationOptimJL, LineSearches
-using SymbolicRegression, SymbolicUtils
+using SymbolicRegression, SymbolicUtils, MLJ
 using ModeCouplingTheory
 
 mytheme = Theme( Axis = (
