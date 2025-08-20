@@ -46,7 +46,9 @@ Ts = [1.0, 1.5, 2.0, 3.0]
 k = 7.0
 D0s = copy(Ts)
 N = 2000
-datapath = joinpath("Data")
+ρ = 1.0
+m = 1.0
+datapath = "Data"
 
 fig2 = Figure(size=(800, 600))
 ax2 = Axis(fig2[1, 1],
@@ -68,19 +70,21 @@ FSCMTS = Dict{Float64,Vector{Float64}}()
 colors = reverse([:blue, :red, :green, :orange])
 for (iT, T) in enumerate(Ts)
     D0 = D0s[iT]
-    tKmct = readdlm(datapath * "Kmct/Kmct_T_$T.txt", ',')[:, 1][2:end]
-    Kmct = readdlm(datapath * "Kmct/Kmct_T_$T.txt", ',')[:, 2][2:end]
+    tKmct = readdlm(datapath * "/Kmct/Kmct_T_$T.txt", ',')[:, 1][2:end]
+    Kmct = readdlm(datapath * "/Kmct/Kmct_T_$T.txt", ',')[:, 2][2:end]
 
-    k_Sk = readdlm(datapath * "S/Sk_T_$T.txt", ',')[:, 1]
-    Sk = readdlm(datapath * "S/Sk_T_$T.txt", ',')[:, 2]
+    k_Sk = readdlm(datapath * "/S/Sk_T_$T.txt", ',')[:, 1]
+    Sk = readdlm(datapath * "/S/Sk_T_$T.txt", ',')[:, 2]
+    Sk_interp = Spline1D(k_Sk, Sk)
+
+    # Sk on the MCT grid
     kmax_mct = 40.0
     Nkmct = 100
     dk_mct = kmax_mct / Nkmct
     k_mct = range(dk_mct/2, kmax_mct-dk_mct/2, length=Nkmct) |> collect
-    Skmct = Spline1D(k_Sk, Sk).(k_mct)
+    Skmct = Sk_interp.(k_mct)
 
     # interpolate Sk to k=7.0
-    Sk_interp = Spline1D(k_Sk, Sk)
     Sk = Sk_interp(k)
 
     Ω = k^2 * D0 / Sk
@@ -92,9 +96,9 @@ for (iT, T) in enumerate(Ts)
     lines!(ax2, tmctsol[2:end], Fmctsol[2:end], color=colors[iT], linewidth=2, label="MCT, T= $T")
 
     # actual F data 
-    k_array = readdlm(datapath * "Ffull/k_array.txt")[:]
-    t_array = readdlm(datapath * "Ffull/t_array.txt")[:]
-    Ffull = readdlm(datapath * "Ffull/F_T_$T.txt", ',')
+    k_array = readdlm(datapath * "/Ffull/k_array.txt")[:]
+    t_array = readdlm(datapath * "/Ffull/t_array.txt")[:]
+    Ffull = readdlm(datapath * "/Ffull/F_T_$T.txt", ',')
 
     # interpolate to k=7.0
 
@@ -104,7 +108,7 @@ for (iT, T) in enumerate(Ts)
     scatter!(ax2, tmctsol[2:end], F_k_7[2:end], color=colors[iT], label="T = $T", markersize=8)
 
     # solve self_consistent MCT
-    kernel = ModeCouplingKernel(1.0, T, 1.0, k_mct, Skmct)
+    kernel = ModeCouplingKernel(ρ, T, m, k_mct, Skmct)
     Fscmctsol, _, _ = SolveGLE(kernel, k_mct.^2 * D0 ./ Skmct, Skmct; verbose=true)
 
     # find index closest to k 
@@ -121,6 +125,7 @@ end
 
 axislegend(ax2, position=(1, 1), fontsize=10, framevisible=false)
 display(fig2)
+save("Figs/SimulationData.png", fig2)
 
 # neural network for the memory kernel
 NN = f64(Chain(
@@ -150,10 +155,12 @@ function ModeCouplingTheory.evaluate_kernel(kernel::CorrectionNNKernel, F, t)
     K_spline = kernel.K_spline  # get the spline for the current temperature T
     my_NN = kernel.restruct(kernel.params)
     S = kernel.S
-    K = K_spline(t) - my_NN([F / S, T]) * F / S
+    ϕ = F / S  # normalized correlation function
+    K = K_spline(t) - my_NN([ϕ, T]) * ϕ
     return K
 end
 
+# loss function for the neural network for every T
 function loss_at_T(T, paramsNN, KMCT_splines, F_datas, Sks, k, tmin, tmax)
     F_data = F_datas[T]
     Kmct_spline = KMCT_splines[T]
@@ -170,7 +177,6 @@ function loss_at_T(T, paramsNN, KMCT_splines, F_datas, Sks, k, tmin, tmax)
     return l
 end
 
-
 function loss(paramsNN, external_params)
     KMCT_splines, Ts, F_datas, tbounds, Sks, k = external_params
     tmin, tmax = tbounds
@@ -183,88 +189,21 @@ function loss(paramsNN, external_params)
     return L
 end
 
-
+# callback function for the optimization, printing loss 
 function callback(state, l)
-    # plot the result: 
-    # panel 1, is {F_data, F_mct, F_mct+corr} vs t
-    # panel 2 is {K_mct, K_corr, K_mct+corr} vs t 
-    # panel 3 is K_corr vs F 
     println("Iteration: $(state.iter), Loss: $(round(l, digits=8))")
     if state.iter % 10 != 0
         return false
     end
-
-    fig = Figure(size=(1600, 600))
-
-    ax1 = Axis(fig[1, 1],
-        xlabel=L"t",
-        ylabel=L"F(t)",
-        xscale=log10,
-        limits=(1e-4, 1e1, nothing, nothing),
-    )
-    ax2 = Axis(fig[1, 2],
-        xlabel=L"t",
-        ylabel=L"K(t)",
-        xscale=log10,
-        limits=(1e-4, 1e1, nothing, nothing),
-    )
-    ax3 = Axis(fig[1, 3],
-        xlabel=L"F(t)",
-        ylabel=L"F*NN(F(t))",
-        limits=(0, 3.0, nothing, nothing),
-    )
-    ax4 = Axis(fig[1, 4],
-        xlabel=L"F(t)/S",
-        ylabel=L"F*NN(F(t))",
-        limits=(0, 1.0, nothing, nothing),
-    )
-
-    for T in Ts
-        tmctsol = ts[T]
-        Kmctsol = K_MCTs[T]
-        F_k_7 = F_datas[T]
-        Kmct_spline = K_MCT_splines[T]
-        Fmctsol = F_MCTs[T]
-        Sk = Sks[T]
-        # plot the data
-        lines!(ax1, tmctsol[2:end], F_k_7[2:end], color=:orange, linewidth=2, label="data")
-        lines!(ax1, tmctsol[2:end], Fmctsol[2:end], color=:green, linewidth=2, label="MCT")
-        kernel = CorrectionNNKernel(state.u, restruct, T, Sk, Kmct_spline)
-        Ω = k^2 * T / Sk
-        F_corr, _, t_corr = SolveGLE(kernel, Ω, Sk; verbose=false)
-        lines!(ax1, t_corr[2:end], F_corr[2:end], color=:red, linewidth=2, label="Full model", linestyle=:dash)
-
-
-        lines!(ax2, tmctsol[2:end], Kmctsol[2:end], color=:blue, linewidth=2, label="MCT")
-        Kmct_and_corr = ModeCouplingTheory.evaluate_kernel.((kernel,), F_corr, t_corr)
-        K_corr = Kmct_and_corr .- Kmctsol
-        lines!(ax2, t_corr[2:end], K_corr[2:end], color=:red, linewidth=2, label="NN correction")
-        lines!(ax2, t_corr[2:end], Kmctsol[2:end] .+ K_corr[2:end], color=:purple, linewidth=2, label="Full model")
-
-        F_try = range(0, Sk, 50) |> collect
-        my_NN = restruct(state.u)
-        K_try = [F / Sk * my_NN([F / Sk, T]) for F in F_try]
-
-        lines!(ax3, F_try, K_try, label="T = $T")
-
-        lines!(ax4, F_try ./ Sk, K_try, label="T = $T")
-    end
-    axislegend(ax1, position=(0, 0), fontsize=10, framevisible=false, merge=true)
-    axislegend(ax2, position=(1, 1), fontsize=10, framevisible=false, merge=true)
-    axislegend(ax3, position=(0, 0), fontsize=10, framevisible=false, merge=true)
-
-    display(fig)
-    save("Figs/SimulationKernelCorrection.png", fig)
-
     return false
 end
 
 optf = OptimizationFunction(loss, Optimization.AutoForwardDiff())
-
 optprob = OptimizationProblem(optf, paramsNN, (
     K_MCT_splines, Ts, F_datas, (1e-4, 1e1), Sks, k
 ))
 
+# train the neural network
 @time begin
     intermediate_NN_params = SciMLBase.solve(
         optprob, Optimisers.Adam(0.1),
@@ -285,32 +224,32 @@ optprob = OptimizationProblem(optf, paramsNN, (
         maxiters=200)
 end
 
+# construct the network with the final parameters
+NN = restruct(final_NN_params)
+
 # Symbolic regression
 println("\n\nSymbolic regression of the memory kernel")
 
-# X = zeros(2, NT * NF)
-Fs = Float64[]
+ϕs = Float64[]
 Temps = Float64[]
 y = Float64[]
 M = 10^4
 for i = 1:M
-    F = rand()
+    ϕ = rand()
     T = rand() * (maximum(Ts) - minimum(Ts)) + minimum(Ts)
-    push!(Fs, F)
+    push!(ϕs, ϕ)
     push!(Temps, T)
-    push!(y, NN([F, T]) * F)
+    push!(y, NN([ϕ, T]) * ϕ)
 end
-X = hcat(Fs, Temps)
+X = hcat(ϕs, Temps)
 
 
 model = SRRegressor(
     binary_operators=(+, *),
-    unary_operators=(inv),
+    unary_operators=(),
     parallelism=:multithreading,
     save_to_file=false,
-    maxsize=40,
-    populations=50,
-    population_size=25
+    maxsize=30,
 )
 
 mach = machine(model, X, y)
@@ -325,7 +264,7 @@ for i in 1:length(r.scores)
 end
 
 # Use the best model
-println("Best model is $(r.best_idx) with score $(r.scores[r.best_idx])")
+println("Best model:")
 @show r.equations[r.best_idx]
 
 
@@ -346,7 +285,7 @@ function ModeCouplingTheory.evaluate_kernel(kernel::CorrectionKernel, F, t)
     return K
 end
 
-# plot again
+# Make final plot with the symbolic regression function
 begin
     fig3 = Figure(size=(1200, 400))
 
@@ -429,7 +368,6 @@ begin
         lines!(ax3, F_try, K_try, label=L"Pareto-optimal fit $M_\mathrm{corr}$", color=:black, linewidth=3, linestyle=:dash)
     end
 
-    # lines!(ax2_2, [1, 2], [100, 100], color=:black, linewidth=3, label=L"N_\mathbf{p}(\phi,T)")
     lines!(ax2_2, [1, 2], [100, 100], color=:black, linewidth=3, label=L"M_\mathrm{corr}", linestyle=:dash)
     axislegend(ax1, position=(0, 0), fontsize=10, framevisible=false, merge=true, patchsize=(30, 20), rowgap=-2)
     axislegend(ax2, position=(1, 1), fontsize=10, framevisible=false, patchsize=(30, 20))
