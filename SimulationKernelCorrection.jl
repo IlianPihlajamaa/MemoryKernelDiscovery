@@ -35,6 +35,7 @@ mytheme = Theme(Axis=(
         ygridvisible=false,
     ),
     fontsize=18)
+
 mytheme = merge(mytheme, theme_latexfonts())
 set_theme!(mytheme)
 
@@ -103,8 +104,6 @@ for (iT, T) in enumerate(Ts)
     scatter!(ax2, tmctsol[2:end], F_k_7[2:end], color=colors[iT], label="T = $T", markersize=8)
 
     # solve self_consistent MCT
-
-
     kernel = ModeCouplingKernel(1.0, T, 1.0, k_mct, Skmct)
     Fscmctsol, _, _ = SolveGLE(kernel, k_mct.^2 * D0 ./ Skmct, Skmct; verbose=true)
 
