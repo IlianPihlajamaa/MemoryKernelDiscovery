@@ -1,4 +1,4 @@
-# MeroryKernelDiscovery
+# MemoryKernelDiscovery
 
 This repository contains the Julia code used in the paper *Analytic memory kernel discovery for integro-differential equations using neural
 networks; Pihlajamaa, Piels, Ikeda, and Janssen*, where we demonstrate how small neural-network corrections can improve the quantitative accuracy of mode-coupling theory (MCT). The project consists of two main parts:
